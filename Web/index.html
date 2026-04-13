@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Open World Prototype - Three.js</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #ui { position: absolute; bottom: 20px; left: 20px; color: #fff; background: rgba(0,0,0,0.5); padding: 15px; border-radius: 8px; border: 1px solid #0ff; text-shadow: 0 0 5px #0ff; pointer-events: none; }
+        canvas { display: block; }
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 10px; height: 10px; border: 2px solid white; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <b>CONTROLS:</b><br>
+        WASD - Move<br>
+        SPACE - Jump<br>
+        F - Interact (Raycast)<br>
+        MOUSE - Look
+    </div>
+    <div id="crosshair"></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+                "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import * as CANNON from 'cannon-es';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- SCENE SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0a1a);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const ambientLight = new THREE.AmbientLight(0x404040, 2);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+        sunLight.position.set(10, 20, 10);
+        scene.add(sunLight);
+
+        // --- PHYSICS WORLD ---
+        const world = new CANNON.World();
+        world.gravity.set(0, -15, 0);
+
+        // Ground
+        const groundMat = new CANNON.Material();
+        const groundShape = new CANNON.Plane();
+        const groundBody = new CANNON.Body({ mass: 0, material: groundMat });
+        groundBody.addShape(groundShape);
+        groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+        world.addBody(groundBody);
+
+        const grid = new THREE.GridHelper(100, 100, 0x00ffff, 0x004444);
+        scene.add(grid);
+
+        // --- PLAYER ---
+        const playerSize = 1;
+        const playerShape = new CANNON.Sphere(playerSize);
+        const playerBody = new CANNON.Body({ mass: 1, shape: playerShape });
+        playerBody.position.set(0, 5, 0);
+        playerBody.linearDamping = 0.9;
+        world.addBody(playerBody);
+
+        const playerMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(playerSize, playerSize * 2, playerSize),
+            new THREE.MeshStandardMaterial({ color: 0x00ff00, wireframe: true })
+        );
+        scene.add(playerMesh);
+
+        // --- VEHICLE PROTOTYPE ---
+        const vehicleShape = new CANNON.Box(new CANNON.Vec3(2, 1, 4));
+        const vehicleBody = new CANNON.Body({ mass: 0, shape: vehicleShape });
+        vehicleBody.position.set(5, 1, -10);
+        world.addBody(vehicleBody);
+
+        const vehicleMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(4, 2, 8),
+            new THREE.MeshStandardMaterial({ color: 0xff00ff, emissive: 0x330033 })
+        );
+        scene.add(vehicleMesh);
+
+        // --- CONTROLS ---
+        const controls = new PointerLockControls(camera, document.body);
+        document.addEventListener('click', () => controls.lock());
+
+        const keys = { w: false, a: false, s: false, d: false, space: false };
+        document.addEventListener('keydown', (e) => { keys[e.code.toLowerCase().replace('key', '')] = true; if(e.code === 'Space') keys.space = true; });
+        document.addEventListener('keyup', (e) => { keys[e.code.toLowerCase().replace('key', '')] = false; if(e.code === 'Space') keys.space = false; });
+
+        // --- INTERACTION ---
+        const raycaster = new THREE.Raycaster();
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'KeyF') {
+                raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+                const intersects = raycaster.intersectObjects([vehicleMesh]);
+                if (intersects.length > 0) {
+                    console.log("Entering vehicle...");
+                    // Entry logic
+                    playerBody.position.copy(vehicleBody.position);
+                    alert("Vehicle interaction detected!");
+                }
+            }
+        });
+
+        // --- ANIMATION LOOP ---
+        const speed = 30;
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = Math.min(clock.getDelta(), 0.1);
+            world.step(1/60, delta);
+
+            if (controls.isLocked) {
+                // Movement relative to camera
+                const moveVector = new THREE.Vector3();
+                if (keys.w) moveVector.z -= 1;
+                if (keys.s) moveVector.z += 1;
+                if (keys.a) moveVector.x -= 1;
+                if (keys.d) moveVector.x += 1;
+
+                moveVector.normalize().multiplyScalar(speed * delta);
+                moveVector.applyQuaternion(camera.quaternion);
+                
+                playerBody.velocity.x += moveVector.x;
+                playerBody.velocity.z += moveVector.z;
+
+                if (keys.space && Math.abs(playerBody.velocity.y) < 0.1) {
+                    playerBody.velocity.y = 10;
+                }
+            }
+
+            // Sync visual mesh with physical body
+            playerMesh.position.copy(playerBody.position);
+            playerMesh.quaternion.copy(camera.quaternion);
+            playerMesh.quaternion.x = 0; // Don't lean body with look
+            playerMesh.quaternion.z = 0;
+
+            camera.position.copy(playerBody.position);
+            camera.position.y += 1.5;
+
+            vehicleMesh.position.copy(vehicleBody.position);
+            vehicleMesh.quaternion.copy(vehicleBody.quaternion);
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
